@@ -35,7 +35,19 @@ export function createEvolutionOwnershipMiddleware({ env = process.env, getConfi
 export const evolutionOwnership = createEvolutionOwnershipMiddleware()
 
 // Factory has no imports of handlers, database or jobs; mount with explicit callbacks.
-export function createFzapWebhookHandler({ env = process.env, getConfig = () => readFzapConfig(env), transportFor = whatsappTransportFor, normalize = normalizeFzapWebhook, financial, commercial, site, financialCheck = defaultFinancialCheck, logger = console, now = () => Date.now(), dedupMaxEntries = 10000 } = {}) {
+// Optional personal-agenda relay for the direction number. It only copies the
+// authenticated raw envelope to one fixed HTTPS URL; the CRM still ignores it.
+export function createDirectionRelay({ env = process.env, fetchImpl = globalThis.fetch, logger = console } = {}) {
+  return function relayDirection(body) {
+    const target = env.AGENDA_FORWARD_URL?.trim()
+    if (!target || !target.startsWith('https://') || typeof fetchImpl !== 'function') return
+    Promise.resolve()
+      .then(() => fetchImpl(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? null), signal: AbortSignal.timeout(5000) }))
+      .catch(() => logger.error('[agenda] encaminhamento da direção falhou'))
+  }
+}
+
+export function createFzapWebhookHandler({ env = process.env, getConfig = () => readFzapConfig(env), transportFor = whatsappTransportFor, normalize = normalizeFzapWebhook, financial, commercial, site, financialCheck = defaultFinancialCheck, logger = console, now = () => Date.now(), dedupMaxEntries = 10000, relayDirection = createDirectionRelay({ env, logger }) } = {}) {
   // Process-local only: no exactly-once promise across replicas or restarts.
   // Full cache rejects new work rather than evicting an unexpired reservation.
   const messages = new Map()
@@ -59,7 +71,10 @@ export function createFzapWebhookHandler({ env = process.env, getConfig = () => 
       if (owner !== 'fzap') return unavailable(res)
       // A direction-only sender never creates a sales lead, replies as Lara or
       // enters the debt collection inbox. Authentication and ownership still apply.
-      if (connection.finalidade === 'notificacoes') return res.json({ status: 'ignored' })
+      if (connection.finalidade === 'notificacoes') {
+        try { relayDirection(req.body) } catch { /* relay never affects the CRM response */ }
+        return res.json({ status: 'ignored' })
+      }
       const event = normalize(req.body, connection.instanceName)
       if (!event) return res.json({ status: 'ignored' })
       // Config purpose alone cannot authorize the financial inbox: its existing
