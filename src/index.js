@@ -36,6 +36,8 @@ import cfopsRouter from './routes/cfops.js'
 import relatoriosRouter from './routes/relatorios.js'
 import adminRouter from './routes/admin.js'
 import sdrRouter, {handleFzapSdrWebhook,handleSiteCampaignWebhook} from './routes/sdr.js'
+import { agendarReprocessamentoAudiosSdr } from './lib/sdrReprocessarAudios.js'
+import { supabase } from './lib/supabase-admin.server.js'
 import { runSiteCampaignQueue } from './jobs/site-campaign.js'
 import { runLandingLara } from './jobs/landing-lara.js'
 import campanhasRouter from './routes/campanhas.js'
@@ -300,6 +302,8 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`Vivenzza CRM API rodando na porta ${PORT}`)
+  // Reprocessamento único de áudios sem transcrição (só com REPROCESSAR_AUDIOS_SDR_DESDE).
+  agendarReprocessamentoAudiosSdr({ supabase })
 })
 
 // Backup automático diário às 02:00 BRT (05:00 UTC)
