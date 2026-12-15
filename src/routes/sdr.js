@@ -17,6 +17,7 @@ import { webhookAuth } from '../middleware/webhookAuth.js'
 import { evolutionOwnership } from '../lib/whatsappInboundOwnership.js'
 import { CATALOGO_PROFISSIONAL, CATALOGO_COLORACAO, CATALOGO_HOME_CARE } from '../lib/catalogos.js'
 import { avaliarLead, cnpjValido, soDigitos } from '../lib/qualificacaoLead.js'
+import { escolherProvedorTranscricao, transcreverAudioBuffer } from '../lib/transcricaoAudio.js'
 import { situacaoCnpj, inadimplenteNoErp, carregarTerritorio } from '../lib/qualificacaoLookup.js'
 
 const MENSAGEM_ENCERRAMENTO_BLOQUEIO =
@@ -88,7 +89,6 @@ const replyInstance = () => sdrContext.getStore()?.instance || EVOLUTION_INSTANC
 const conversationTable = () => sdrContext.getStore()?.siteCampaign ? 'site_campaign_conversas' : 'sdr_conversas'
 const ELEVENLABS_KEY = process.env.ELEVENLABS_API_KEY
 const ELEVENLABS_VOICE_ID = process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB'
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -870,35 +870,22 @@ async function baixarAudioBase64(msg) {
   }
 }
 
-// Transcreve o áudio com Whisper (OpenAI). Sem dependências extras —
-// usa fetch/FormData/Blob nativos do Node.
+// Transcreve o áudio (Groq grátis se GROQ_API_KEY existir; senão OpenAI).
+// Ver src/lib/transcricaoAudio.js.
 async function transcreverAudio(base64, mimetype) {
-  if (!OPENAI_API_KEY) {
-    console.error('[sdr] OPENAI_API_KEY não configurada — não foi possível transcrever o áudio')
+  const provedor = escolherProvedorTranscricao()
+  if (!provedor) {
+    console.error('[sdr] nenhuma chave de transcrição (GROQ_API_KEY/OPENAI_API_KEY) — não foi possível transcrever o áudio')
     return null
   }
   try {
     const buffer = Buffer.from(base64, 'base64')
-    const ext = mimetype.includes('ogg') ? 'ogg' : (mimetype.split('/')[1]?.split(';')[0] || 'ogg')
-
-    const form = new FormData()
-    form.append('file', new Blob([buffer], { type: mimetype }), `audio.${ext}`)
-    form.append('model', 'whisper-1')
-    form.append('language', 'pt')
-
-    const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
-      body: form,
-    })
-
-    if (!resp.ok) {
-      console.error('[sdr] erro Whisper:', resp.status, await resp.text())
+    const r = await transcreverAudioBuffer({ buffer, mimetype, provedor })
+    if (!r.ok) {
+      console.error(`[sdr] erro Whisper (${provedor.nome}):`, r.status, r.detalhe)
       return null
     }
-
-    const json = await resp.json()
-    return json.text?.trim() || null
+    return r.texto || null
   } catch (err) {
     console.error('[sdr] erro ao transcrever áudio:', err.message)
     return null
