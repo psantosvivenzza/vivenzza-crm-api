@@ -2,7 +2,7 @@ import { createWhatsappProviderClient } from '../lib/whatsappProviderClient.js'
 import { supabase } from '../lib/supabase-admin.server.js'
 import { candidatosTelefone, mascararTelefone, normalizarTelefone, telefonesEquivalentes } from '../lib/telefone.js'
 import { criarOuObterLeadWhatsapp } from '../lib/distribuicao.js'
-import { detectarCtwaClid, caminhosIndicioAnuncio } from '../lib/ctwa.js'
+import { detectarCtwaClid, caminhosIndicioAnuncio, detectarAnuncioMeta } from '../lib/ctwa.js'
 import { buscarClienteErpPorTelefone } from '../lib/clienteErpMatch.js'
 import { detectarRespostaReativacao } from './reativacao.js'
 import { CATALOGOS_POR_NOME_ARQUIVO } from '../lib/catalogos.js'
@@ -439,6 +439,26 @@ export async function processWhatsappEvent(payload, {campaignLeadId=null, financ
         } else {
           console.log('[webhook] ctwa_clid preenchido retroativamente em lead existente:', lead.id, '| campanha_origem:', update.campanha_origem ?? `(mantida: ${lead.campanha_origem})`)
         }
+      }
+    }
+    if (lead && !fromMe) {
+      // Atribuição por campanha (16/12/2026): grava o id do anúncio do Meta no
+      // primeiro clique registrado, para ligar o lead (e, pelo telefone, os
+      // pedidos do ERP) à campanha. Nunca sobrescreve um id já gravado e nunca
+      // bloqueia o fluxo da mensagem se falhar. A coluna não entra nos SELECTs
+      // de busca do lead: se o deploy chegar antes da migration, só este
+      // UPDATE falha (e é logado), a busca do lead segue igual.
+      try {
+        const anuncio = detectarAnuncioMeta(msg)
+        if (anuncio) {
+          const { error: erroAd } = await supabase.from('leads')
+            .update({ meta_ad_id: anuncio.adId, meta_ad_source_type: anuncio.sourceType, meta_ad_capturado_em: new Date().toISOString() })
+            .eq('id', lead.id).is('meta_ad_id', null)
+          if (erroAd) console.error('[webhook] erro ao gravar meta_ad_id:', lead.id, '|', erroAd.message)
+          else console.log('[webhook] meta_ad_id gravado:', lead.id, '| anúncio:', anuncio.adId)
+        }
+      } catch (err) {
+        console.error('[webhook] falha ao detectar anúncio de origem:', err.message)
       }
     }
     } // fim do if (!ehFinanceiro) — lead permanece null pra qualquer mensagem financeira
